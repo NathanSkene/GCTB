@@ -7,6 +7,7 @@
 //
 
 #include "model.hpp"
+#include <algorithm>
 
 
 void BayesC::FixedEffects::sampleFromFC(VectorXf &ycorr, const MatrixXf &X,
@@ -6358,20 +6359,22 @@ void ApproxBayesRC::SnpEffects::sampleFromTGS_eigen(vector<VectorXf> &wcorrBlock
     ArrayXf invWtdSigmaSq = wtdSigmaSq.inverse();
     ArrayXf logWtdSigmaSq = wtdSigmaSq.log();
     
-//    cout << "LDmap size " << LDmap.size() << endl;
-    unsigned cnt_tmp = 0;
-    
-    map<SnpInfo*, vector<SnpInfo*> >::const_iterator it, end = LDmap.end();
-    for (it = LDmap.begin(); it != end; ++it) {
+    // Pointer order changes with allocator layout. The running PIP is
+    // fixed throughout this move, so only sort eligible neighbourhoods.
+    // Membership can change when an earlier overlapping set is sampled.
+    typedef map<SnpInfo*, vector<SnpInfo*> >::const_iterator Neighbourhood;
+    vector<Neighbourhood> eligible;
+    for (auto it = LDmap.begin(); it != LDmap.end(); ++it) {
+        if (posteriorMeanPIP[it->first->index] >= 0.05) eligible.push_back(it);
+    }
+    std::sort(eligible.begin(), eligible.end(), [](Neighbourhood a, Neighbourhood b) {
+        return a->first->index < b->first->index;
+    });
+    for (auto it : eligible) {
         SnpInfo *snpInfo = it->first;
         unsigned snpIdx = snpInfo->index;
-                
-//        cout << cnt_tmp++ << " " << snpIdx << " " << snpInfo->ID << endl;
-//        cout << "membership " << membership[snpIdx] << " membership_szie " << membership.size() << " posteriorMeanPIP " << posteriorMeanPIP[snpIdx] << " posteriorMeanPIP_size " << posteriorMeanPIP.size()<< endl;
+        if (!membership[snpIdx]) continue;
 
-        if (!membership[snpIdx]) continue;   // skip zero effect SNPs
-        if (posteriorMeanPIP[snpIdx] < 0.05) continue;  // skip uninformative SNPs
-        
         unsigned blockIdx = snpInfo->blockIdx;
         
         vector<int> selectedSnps;

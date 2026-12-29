@@ -7,9 +7,14 @@
 //
 
 #include "mcmc.hpp"
+#include <memory>
+
+static bool retained(unsigned iter, unsigned burnin, unsigned thin) {
+    return iter > burnin && iter % thin == 0;
+}
 
 void McmcSamples::getParSample(const unsigned iter, const Parameter* par){
-    if (iter % thin || iter <= burnin) return;
+    if (!retained(iter, burnin, thin)) return;
     ++cntPosteriorSample;
     if (multiChain) {
         sampleIter = par->perChainValue;
@@ -30,7 +35,7 @@ void McmcSamples::getParSample(const unsigned iter, const Parameter* par){
 }
 
 void McmcSamples::getParSetSample(const unsigned iter, const ParamSet* parSet){
-    if (iter % thin || iter <= burnin) return;
+    if (!retained(iter, burnin, thin)) return;
     ++cntPosteriorSample;
     if (multiChain) {
         sampleIter = parSet->perChainValues;
@@ -197,31 +202,31 @@ void McmcSamples::readDataBin(const string &title){
         throw("Error: cannot open file " + filename);
     }
     
+    std::unique_ptr<FILE, decltype(&fclose)> input(in, fclose);
     unsigned xyn[3];
-    fread(xyn, sizeof(unsigned), 3, in);
-    
+    if (fread(xyn, sizeof(unsigned), 3, in) != 3 || !xyn[0] || !xyn[1])
+        throw "Invalid MCMC header in " + filename;
     nrow = xyn[0];
     ncol = xyn[1];
-        
-    datMatSp.resize(xyn[0], xyn[1]);
-//    vector<Triplet<float>> trips(xyn[2]);
-    vector<Triplet<float> > trips;
-    
-    //for (int i=0; i < trips.size(); ++i){
-    while (!feof(in)) {
+    vector<Triplet<float>> trips;
+    for (;;) {
         unsigned rc[2];
-        fread(rc, sizeof(unsigned), 2, in);
+        const size_t bytes = fread(rc, 1, sizeof(rc), in);
+        if (!bytes && feof(in) && !ferror(in)) break;
         float v;
-        fread(&v, sizeof(float), 1, in);
-        
-        if(rc[0]>xyn[0] || rc[1]>xyn[1]) continue;
-        
-        //trips[i] = Triplet<float>(rc[0], rc[1], v);
-        trips.push_back(Triplet<float>(rc[0], rc[1], v));
+        if (bytes != sizeof(rc) || fread(&v, sizeof(v), 1, in) != 1)
+            throw "Truncated MCMC record in " + filename;
+        if (rc[0] >= nrow || rc[1] >= ncol || !std::isfinite(v))
+            throw "Invalid MCMC coordinate or value in " + filename;
+        trips.emplace_back(rc[0], rc[1], v);
     }
-    fclose(in);
-    
+    // Streaming files historically leave the nonzero count at zero.
+    if (xyn[2] && trips.size() != xyn[2])
+        throw "Inconsistent MCMC record count in " + filename;
+    datMatSp.resize(nrow, ncol);
     datMatSp.setFromTriplets(trips.begin(), trips.end());
+    if (static_cast<size_t>(datMatSp.nonZeros()) != trips.size())
+        throw "Duplicate MCMC coordinate in " + filename;
     datMatSp.makeCompressed();
     
     //cout << "nrow: " << nrow << " ncol: " << ncol << " nonzeros: " << datMatSp.nonZeros() << " " << nnz << endl;
@@ -576,6 +581,8 @@ vector<McmcSamples*> MCMC::run(Model &model, const unsigned numChains, const uns
         }
     }
 
+    if (!thin || chainLength / thin <= burnin / thin)
+        throw "Error: no retained draws with these chain, burn-in and thinning settings";
     vector<McmcSamples*> mcmcSampleVec = initMcmcSamples(model, numChains, chainLength, burnin, thin, title, writeBinPosterior, writeTxtPosterior);
     
     Gadget::Timer timer;
@@ -588,7 +595,8 @@ vector<McmcSamples*> MCMC::run(Model &model, const unsigned numChains, const uns
         
         collectSamples(model, mcmcSampleVec, thisIter);
         
-        if (writeBinPosterior || writeTxtPosterior) outputSamples(mcmcSampleVec, numChains);
+        if ((writeBinPosterior || writeTxtPosterior) && retained(thisIter, burnin, thin))
+            outputSamples(mcmcSampleVec, numChains);
         if (numChains > 1 && thisIter == chainLength) computeGelmanRubinStat(mcmcSampleVec);
         
         setAction(model);
@@ -606,7 +614,15 @@ vector<McmcSamples*> MCMC::run(Model &model, const unsigned numChains, const uns
         }
     }
     
-    // save the samples in the last iteration for potential continual run
+    // GWFM reopens the sample file for credible sets in this process.
+    for (auto *samples : mcmcSampleVec) {
+        if (samples->outputMode != McmcSamples::bin) continue;
+        FILE *file = samples->bout;
+        samples->bout = nullptr;
+        const bool failed = ferror(file);
+        if (fclose(file) || failed)
+            throw "Error writing MCMC draws to " + samples->filename;
+    }
     
     if (print) {
         cout << "\nMCMC cycles completed." << endl;
