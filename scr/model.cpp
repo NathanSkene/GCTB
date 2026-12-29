@@ -4475,6 +4475,9 @@ void ApproxBayesR::SnpEffects::sampleFromFC_eigen(vector<VectorXf> &wcorrBlocks,
 
         ArrayXf invLhs = 1.0/(invVareDn + invWtdSigmaSq);
         ArrayXf logInvLhsMsigma = invLhs.log() - logWtdSigmaSq;
+        // Private to this LD block. Every entry is overwritten at each visited SNP.
+        ArrayXf uhat(ndist), logDelta(ndist);
+        VectorXf probDelta(ndist);
         
         // shuffling the SNP index for faster convergence
         vector<int> snpIndexVec = Gadget::shuffle_index(blockStart, blockEnd);
@@ -4489,11 +4492,10 @@ void ApproxBayesR::SnpEffects::sampleFromFC_eigen(vector<VectorXf> &wcorrBlocks,
             float oldSample = valuesPtr[i];
             Ref<const VectorXf> Qi = Q.col(i - blockStart);
             float rhs = (Qi.dot(wcorr) + oldSample)*invVareDn;
-            ArrayXf uhat = invLhs * rhs;
-            ArrayXf logDelta = 0.5*(logInvLhsMsigma + uhat*rhs) + logPis;
+            uhat = invLhs * rhs;
+            logDelta = 0.5*(logInvLhsMsigma + uhat*rhs) + logPis;
             logDelta[0] = logPis[0];
             
-            ArrayXf probDelta(ndist);
             for (unsigned k=0; k<ndist; ++k) {
                 probDelta[k] = 1.0f/(logDelta-logDelta[k]).exp().sum();
                 deltaPi[k]->values[i] = probDelta[k];
@@ -6034,6 +6036,9 @@ void ApproxBayesRC::SnpEffects::sampleFromFC_eigen(vector<VectorXf> &wcorrBlocks
 
         ArrayXf invLhs = 1.0/(invVareDn + invWtdSigmaSq);
         ArrayXf logInvLhsMsigma = invLhs.log() - logWtdSigmaSq;
+        // Private to this LD block. Every entry is overwritten at each visited SNP.
+        ArrayXf uhat(ndist), logDelta(ndist);
+        VectorXf probDelta(ndist);
 
         // shuffling the SNP index for faster convergence
         vector<int> snpIndexVec = Gadget::shuffle_index(blockStart, blockEnd);
@@ -6053,13 +6058,12 @@ void ApproxBayesRC::SnpEffects::sampleFromFC_eigen(vector<VectorXf> &wcorrBlocks
             float oldSample = valuesPtr[i];
             Ref<const VectorXf> Qi = Q.col(i - blockStart);
             float rhs = (Qi.dot(wcorr) + oldSample)*invVareDn;
-            ArrayXf uhat = invLhs * rhs;
-            ArrayXf logDelta = 0.5*(logInvLhsMsigma + uhat*rhs) + logPi.row(i).transpose().array();
+            uhat = invLhs * rhs;
+            logDelta = 0.5*(logInvLhsMsigma + uhat*rhs) + logPi.row(i).transpose().array();
             logDelta[0] = logPi(i,0);
             
 //            if (i==0) cout << i << " rhs " << rhs << " invVareDn " << invVareDn << " invWtdSigmaSq " << invWtdSigmaSq.transpose() << " uhat " << uhat.transpose() << endl;
             
-            ArrayXf probDelta(ndist);
             for (unsigned k=0; k<ndist; ++k) {
                 probDelta[k] = 1.0f/(logDelta-logDelta[k]).exp().sum();
                 if(isnan(probDelta[k])) probDelta[k] = 0;
@@ -6092,7 +6096,7 @@ void ApproxBayesRC::SnpEffects::sampleFromFC_eigen(vector<VectorXf> &wcorrBlocks
             }
             
             uhat[0] = 0.0;
-            fcMeanPtr[i] = (uhat * probDelta).sum();  // full conditional mean
+            fcMeanPtr[i] = (uhat * probDelta.array()).sum();  // full conditional mean
         }
 
     }
