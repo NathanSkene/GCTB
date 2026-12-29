@@ -152,3 +152,33 @@ then compares all generated files across serial and repeated four-thread
 builds. Use `--reference /path/to/previous/gctb` for a serial reference from
 an earlier build with the same toolchain. This test covers LD generation
 from individual genotypes. It does not exercise eigen decomposition or MCMC.
+
+### Repeating a GWFM fit
+
+The tempered Gibbs step visits eligible LD neighbourhoods in ascending
+marker index. The sampler checks membership as it reaches each
+neighbourhood because an earlier update can change an overlapping set.
+Previously the addresses of the allocated marker objects determined
+the order. This correction can change a particular seeded trajectory.
+
+For a reproducibility check use the same binary, input order and environment,
+a nonzero seed, and one thread. Run `python3 tests/seeded_gwfm.py scr/gctb`
+to compare three fresh processes and a changed-seed control on synthetic
+high-LD pairs. Different thread counts, schedulers or numerical libraries
+can give different trajectories. Repeatability alone cannot establish mixing.
+
+### Chain files and credible sets
+
+Both text and binary sample writers now follow exactly the draw collection
+rule. Using one-based iteration numbers, the iteration must exceed burn-in
+and be divisible by the thinning interval. With multiple chains the row
+order is retained draw, then chain. Empty sparse rows are valid.
+
+Previous writers could emit uninitialised data before the first draw and
+repeat the preceding sample on skipped iterations. The old reader could
+also duplicate the last record at end of file. Regenerate affected chain
+files and any credible sets or other statistics computed by reading them.
+The writer correction leaves the in-memory posterior accumulators unchanged.
+The reader rejects incomplete records, invalid indices, nonfinite values,
+and duplicate coordinates. A legacy stream without a declared nonzero
+count cannot reveal a missing tail of whole records using its header alone.
