@@ -182,3 +182,14 @@ The writer correction leaves the in-memory posterior accumulators unchanged.
 The reader rejects incomplete records, invalid indices, nonfinite values,
 and duplicate coordinates. A legacy stream without a declared nonzero
 count cannot reveal a missing tail of whole records using its header alone.
+
+### Eigen mixture update performance
+
+The low-rank SBayesR and SBayesRC updates now allocate the working
+coefficient, log weight and sampling probability vectors once per LD block.
+The underlying sampler also runs in GWFM. The vectors are private to each
+block, sized from the model and overwritten for every visited variant.
+Keeping the probability vector in the sampler's input type avoids an
+additional temporary copy. The calculation order and random draws stay
+unchanged. Benchmark against the same version of the draw writer and
+tempered sampler so that a reproduction fix cannot appear as a speedup.
