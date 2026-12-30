@@ -16,10 +16,12 @@ static bool retained(unsigned iter, unsigned burnin, unsigned thin) {
 void McmcSamples::getParSample(const unsigned iter, const Parameter* par){
     if (!retained(iter, burnin, thin)) return;
     ++cntPosteriorSample;
+    scalar.add(par->value);
     if (multiChain) {
-        sampleIter = par->perChainValue;
-        perChainMean.array()    += (par->perChainValue.transpose() - perChainMean).array()/cntPosteriorSample;
-        perChainSqrMean.array() += (par->perChainValue.transpose().array().square() - perChainSqrMean.array())/cntPosteriorSample;
+        // outputSample selects a column for each chain, including scalars.
+        sampleIter.row(0) = par->perChainValue.transpose();
+        if (scalarChains.empty()) scalarChains.resize(numChains);
+        for (unsigned i=0; i<numChains; ++i) scalarChains[i].add(par->perChainValue[i]);
         float meanFreq = (par->perChainValue.array() > criticalValue).mean();
         probGreaterThanCriticalValue.array() += (meanFreq - probGreaterThanCriticalValue.array()) / cntPosteriorSample;
     } else {
@@ -80,6 +82,10 @@ void McmcSamples::outputSample(const unsigned chain, ofstream &out){
 }
 
 void McmcSamples::computeGelmanRubinStat(){
+    if (!scalarChains.empty()) {
+        GelmanRubinStat[0] = summarizeScalarChains(scalarChains, BetweenChains::population).rhat;
+        return;
+    }
     if (multiChain) {
         unsigned numPar = GelmanRubinStat.size();
         VectorXf meanVarWithinChain(numPar);
@@ -442,32 +448,15 @@ void MCMC::printSummary(const vector<Parameter*> &paramToPrint, const vector<Mcm
         Parameter *par = paramToPrint[i];
         for (unsigned j=0; j<mcmcSampleVec.size(); ++j) {
             McmcSamples *mcmcSamples = mcmcSampleVec[j];
-            if (mcmcSamples->label == par->label) {
-                if (mcmcSamples->numChains > 1) {
-                    cout << boost::format("%10s %2s %-15.6f %-15.6f %-15.4f\n")
-                    % par->label
-                    % ""
-                    % mcmcSamples->mean()
-                    % mcmcSamples->sd()
-                    % mcmcSamples->GelmanRubinStat;
-                    out << boost::format("%10s %2s %-15.6f %-15.6f %-15.4f\n")
-                    % par->label
-                    % ""
-                    % mcmcSamples->mean()
-                    % mcmcSamples->sd()
-                    % mcmcSamples->GelmanRubinStat;
-                } else {
-                    cout << boost::format("%10s %2s %-15.6f %-15.6f\n")
-                    % par->label
-                    % ""
-                    % mcmcSamples->mean()
-                    % mcmcSamples->sd();
-                    out << boost::format("%10s %2s %-15.6f %-15.6f\n")
-                    % par->label
-                    % ""
-                    % mcmcSamples->mean()
-                    % mcmcSamples->sd();
-                }
+            if (mcmcSamples->label == par->label && mcmcSamples->scalar.count) {
+                const auto& scalar = mcmcSamples->scalar;
+                const bool multiple = mcmcSamples->numChains > 1;
+                boost::format row(multiple ? "%10s %2s %-15.6f %-15.6f %-15.4f\n"
+                                           : "%10s %2s %-15.6f %-15.6f\n");
+                row % par->label % "" % scalar.mean % std::sqrt(scalar.variance());
+                if (multiple) row % mcmcSamples->GelmanRubinStat[0];
+                cout << row;
+                out << row;
                 break;
             }
         }
@@ -670,25 +659,19 @@ void MCMC::convergeDiagGelmanRubin(const Model &model, vector<vector<McmcSamples
     //out << "Posterior statistics from multiple chains:\n\n";
     out << boost::format("%13s %-15s %-15s %-12s\n") %"" % "Mean" % "SD " % "R_GelmanRubin ";
     long numChains = mcmcSampleVecChain.size();
-    VectorXf meanVec(numChains);
-    VectorXf varVec(numChains);
+    vector<ScalarMoments> chains(numChains);
     for (unsigned i=0; i<model.paramToPrint.size(); ++i) {
         Parameter *par = model.paramToPrint[i];
         for (unsigned j=0; j<mcmcSampleVecChain[0].size(); ++j) {
             McmcSamples *mcmcSamples = mcmcSampleVecChain[0][j];
-            if (mcmcSamples->label == par->label) {
-                float nsample = mcmcSamples->nrow;
+            if (mcmcSamples->label == par->label && mcmcSamples->scalar.count) {
                 for (unsigned m=0; m<numChains; ++m) {
-                    mcmcSamples = mcmcSampleVecChain[m][j];
-                    meanVec[m] = mcmcSamples->mean()[0];
-                    varVec[m]  = mcmcSamples->sd()[0];
-                    varVec[m] *= varVec[m];
+                    chains[m] = mcmcSampleVecChain[m][j]->scalar;
                 }
-                float posteriorMean = meanVec.mean();
-                float B = (meanVec.array() - posteriorMean).matrix().squaredNorm()*nsample/float(numChains-1);
-                float W = varVec.mean();
-                float posteriorVar = (nsample-1.0)*W/nsample + B/nsample;
-                float R = sqrt(posteriorVar/W);
+                const auto summary = summarizeScalarChains(chains, BetweenChains::sample);
+                const double posteriorMean = summary.mean;
+                const double posteriorVar = summary.variance;
+                const double R = summary.rhat;
                 
                 cout << boost::format("%10s %2s %-15.6f %-15.6f %-12.3f\n")
                 % par->label
