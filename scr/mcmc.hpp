@@ -18,6 +18,7 @@
 #include <boost/format.hpp>
 #include "model.hpp"
 #include "gadgets.hpp"
+#include "scalar_moments.hpp"
 
 using namespace std;
 using namespace Eigen;
@@ -57,6 +58,9 @@ public:
     MatrixXf perChainSqrMean;
     VectorXf GelmanRubinStat;
     unsigned cntPosteriorSample;
+    // Separate from the legacy accumulators used in model selection.
+    ScalarMoments scalar;
+    vector<ScalarMoments> scalarChains;
 
     VectorXf probGreaterThanCriticalValue;
     float criticalValue;

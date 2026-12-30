@@ -167,6 +167,35 @@ to compare three fresh processes and a changed-seed control on synthetic
 high-LD pairs. Different thread counts, schedulers or numerical libraries
 can give different trajectories. Repeatability alone cannot establish mixing.
 
+### Scalar posterior diagnostics
+
+The scalar summaries in `.parRes` use centered, double-precision online
+moments. In earlier builds the subtraction of two large squared quantities
+could yield a negative variance and a missing SD, particularly for the
+number of variants assigned to the null component. It could also distort
+the reported Gelman–Rubin statistic. Regenerate affected scalar summaries
+from a fresh fit. The sampler, mixture selection and per-variant summaries
+keep their existing calculations.
+
+For a joint GWFM fit, the SD describes the variation of the per-iteration
+chain averages. The Gelman–Rubin statistic uses individual chains.
+GCTB keeps its existing population variance convention across chains for
+joint fits and the sample variance convention for separately fitted chains.
+If every chain is constant, identical constants give 1 and differing
+constants give infinity. A single retained iteration per chain gives an
+undefined statistic. A constant value of 1 alone cannot establish mixing.
+
+With `--write-mcmc-txt`, each data row of `CoreParameters.mcmcsamples.txt`
+now contains one block per chain in chain order. Each block follows the
+parameter order in the header. Earlier multi-chain builds could write
+extra, invalid fields when indexing scalar samples. Regenerate those files
+before computing diagnostics.
+
+Run `python3 tests/scalar_diagnostics.py scr/gctb` to check SBayesRC and
+GWFM count summaries against the saved draws. Adding
+`--reference /path/to/previous/gctb` checks that SNP results and binary
+effect samples match across builds, along with GWFM credible sets.
+
 ### Chain files and credible sets
 
 Both text and binary sample writers now follow exactly the draw collection
